@@ -47,7 +47,7 @@ To remove it:
 - **Sends** nothing itself. `/usage` asks Anthropic for your numbers, as it does when you type it.
 - **Reads** none of your files or conversations.
 
-If the reading gets more than five minutes old, its age shows over the bars, and a line under the prompt says why.
+If the reading gets more than five minutes old, its age shows over the bars, and a line under the prompt says why. After an hour without a new one, the bars go and only that line stays.
 
 ## Notifications
 

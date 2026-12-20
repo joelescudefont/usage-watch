@@ -9,7 +9,7 @@ import { DAY, MINUTE } from './time'
  * safe mode leaves every plugin out of it, this one included.
  */
 const USAGE =
-  'PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin" ' +
+  'PATH="$PATH:$HOME/.local/bin:$HOME/.claude/local:/opt/homebrew/bin:/usr/local/bin" ' +
   'exec claude -p /usage --safe-mode --no-session-persistence --strict-mcp-config'
 
 const KEY = 'shared'

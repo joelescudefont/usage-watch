@@ -151,6 +151,20 @@ test('a run that fails is news only once the reading is old', async ($, on) => {
   expect(textsOf(await drawn($))[0].trim()).toBe('6 min old')
 })
 
+test('after an hour without a new reading the bars go, and the reason stays', async ($, on) => {
+  const { clock, seen } = engine(on, { usage: (n: number) => printed(n === 1 ? USAGE : 'Session cost: $0.12\n') })
+  await start($)
+  await clock.advance(10)
+  await drawn($)
+  await clock.advance(59 * MINUTE)
+  expect((await drawn($)).length).toBe(3)
+
+  await clock.advance(2 * MINUTE)
+  expect((await drawn($)).length).toBe(0)
+  expect(seen.line).toBe(undefined)
+  expect(seen.status).toBe('usage-watch: /usage shows no limits: Session cost: $0.12')
+})
+
 test('on an API key it says there are no limits, and draws nothing', async ($, on) => {
   const { clock, seen } = engine(on, { usage: () => printed('Session cost: $0.12\n') })
   await start($)

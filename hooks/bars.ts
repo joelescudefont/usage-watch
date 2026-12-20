@@ -9,6 +9,8 @@ export const LIMITS = [
 
 /** A reading this old gets its age written over the bars. */
 export const STALE = 5 * MINUTE
+/** And one this old isn't drawn any more. */
+const TOO_OLD = HOUR
 
 const CELLS = 10
 const LABEL = 5
@@ -48,10 +50,12 @@ function row(label: string, length: number, limit: Limit, now: number): string {
 
 /** The rows over the prompt: one for each limit, under the reading's age once it is old. */
 export function rows(reading: Reading, now: number): string[] {
+  const age = now - reading.at
+  if (age >= TOO_OLD) return []
+
   const bars = LIMITS.flatMap(({ key, label, length }) => {
     const limit = reading[key]
     return limit ? [row(label, length, limit, now)] : []
   })
-  const age = now - reading.at
   return age >= STALE ? [`${span(age)} old`.padStart(WIDTH), ...bars] : bars
 }

@@ -1,0 +1,10 @@
+{
+  "name": "usage-watch",
+  "version": "2.0.0",
+  "description": "Your Claude Code CLI /usage, always in view: two minimal bars above the prompt, for the 5-hour and weekly limits.",
+  "author": { "name": "joelescudefont", "url": "https://github.com/joelescudefont" },
+  "repository": "https://github.com/joelescudefont/usage-watch",
+  "license": "MIT",
+  "keywords": ["usage", "limits", "mod"],
+  "types": "./types/index.d.ts"
+}

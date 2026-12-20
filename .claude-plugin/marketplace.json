@@ -1,0 +1,12 @@
+{
+  "name": "joelescudefont",
+  "owner": { "name": "joelescudefont" },
+  "description": "Small mods for Claude Code.",
+  "plugins": [
+    {
+      "name": "usage-watch",
+      "source": "./",
+      "description": "Your Claude Code CLI /usage, always in view: two minimal bars above the prompt, for the 5-hour and weekly limits."
+    }
+  ]
+}

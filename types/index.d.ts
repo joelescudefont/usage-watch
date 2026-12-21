@@ -18,6 +18,8 @@ export type Shared = {
   reading?: Reading
   /** Why the last run gave no limits. */
   problem?: string
+  /** How many runs in a row gave no limits. */
+  failures?: number
   steps?: Steps
   notes?: Note[]
 }

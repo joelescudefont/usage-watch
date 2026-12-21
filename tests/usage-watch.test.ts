@@ -3,7 +3,7 @@ import type { On } from 'claude-code'
 
 import { WIDTH, bar, rows } from '../hooks/bars'
 import { addNotes } from '../hooks/notify'
-import { readUsage } from '../hooks/usage'
+import { afterBreak, isConfirmed, readUsage } from '../hooks/usage'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -21,21 +21,27 @@ function when(ms: number): string {
 const WEEK = `Current week (all models): 29% used · day 3 of 7 · resets ${when(NOW + 108 * HOUR)}`
 const USAGE = `You are using your subscription\n\nCurrent session: 63% used · 2h 0m of 5h · resets ${when(NOW + 3 * HOUR)}\n${WEEK}\nCurrent week (Fable): 7% used\n`
 const BARS = ['5h   ████┃██░░░░  63%', 'week ███░┃░░░░░░  29%']
+/** How /usage opens on a subscription. */
+const OPENING = 'You are currently using your subscription to power your Claude Code usage'
 
 const printed = (stdout: string, stderr = '', exitCode = 0) => ({ stdout, stderr, exitCode })
 
 /** Stands for Claude Code beneath the mod, and keeps what the mod asks of it. */
-function engine(on: On, { usage = () => printed(USAGE), stored = {} }: any = {}) {
+function engine(on: On, { usage = () => printed(USAGE), stored = {}, takes = () => 0 }: any = {}) {
   const clock = mock.clock(on, { now: NOW })
   mock.store(on, stored)
-  const seen: any = { runs: [], status: undefined, line: undefined }
+  const seen: any = { runs: [], status: undefined, said: [], line: undefined }
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
-  on('process.run', (_: any, e: any) => {
+  on('process.run', async (_: any, e: any) => {
     seen.runs.push(e)
-    return { value: usage(seen.runs.length) }
+    const n = seen.runs.length
+    // A run that takes a while lets the clock move on before it answers.
+    if (takes(n) > 0) await clock.advance(takes(n))
+    return { value: usage(n) }
   })
   on('ui.status', (_: any, e: any) => {
     seen.status = e.text || undefined
+    if (e.text) seen.said.push(e.text)
     return { value: undefined }
   })
   on('ui.toast', (_: any, e: any) => {
@@ -142,12 +148,13 @@ test('a run that fails is news only once the reading is old', async ($, on) => {
   await clock.advance(10)
   await drawn($)
   await clock.advance(3 * MINUTE)
-  expect(seen.runs.length).toBe(2)
+  // The one at two minutes failed, and so did the try 15 seconds later.
+  expect(seen.runs.length).toBe(3)
   expect(seen.status).toBe(undefined)
   expect(textsOf(await drawn($))).toEqual(BARS)
 
   await clock.advance(3 * MINUTE)
-  expect(seen.status).toBe('usage-watch: /usage shows no limits: Please run /login')
+  expect(seen.status).toBe('/usage shows no limits: Please run /login')
   expect(textsOf(await drawn($))[0].trim()).toBe('6 min old')
 })
 
@@ -162,15 +169,104 @@ test('after an hour without a new reading the bars go, and the reason stays', as
   await clock.advance(2 * MINUTE)
   expect((await drawn($)).length).toBe(0)
   expect(seen.line).toBe(undefined)
-  expect(seen.status).toBe('usage-watch: /usage shows no limits: Session cost: $0.12')
+  expect(seen.status).toBe('/usage shows no limits: Session cost: $0.12')
 })
 
 test('on an API key it says there are no limits, and draws nothing', async ($, on) => {
   const { clock, seen } = engine(on, { usage: () => printed('Session cost: $0.12\n') })
   await start($)
   await clock.advance(20_000)
-  expect(seen.status).toBe('usage-watch: /usage shows no limits: Session cost: $0.12')
+  expect(seen.status).toBe('/usage shows no limits: Session cost: $0.12')
   expect((await drawn($)).length).toBe(0)
+})
+
+test('a laptop that wakes up offline shows no warning, and the next try, 15 to 20 seconds later, brings the bars', async ($, on) => {
+  const old = { at: NOW - 10 * HOUR, fiveHour: { used: 40, endsAt: NOW - 8 * HOUR }, week: { used: 29, endsAt: NOW + 108 * HOUR } }
+  const { clock, seen } = engine(on, {
+    stored: { shared: { nextAt: NOW - 10 * HOUR + 2 * MINUTE, reading: old } },
+    usage: (n: number) => printed(n === 1 ? `${OPENING}\n` : USAGE),
+  })
+  await start($)
+  await clock.advance(10)
+  expect(seen.runs.length).toBe(1)
+  expect((await drawn($)).length).toBe(0)
+
+  await clock.advance(20_000)
+  expect(seen.runs.length).toBe(2)
+  expect(textsOf(await drawn($))).toEqual(BARS)
+  expect(seen.said).toEqual([])
+})
+
+test("when /usage shows only its first line, the line under the prompt doesn't quote it, nor what follows", async ($, on) => {
+  const { clock, seen } = engine(on, { usage: () => printed(`${OPENING}\n\nWhat's contributing to your usage?\nLast 24h · 12 requests\n`) })
+  await start($)
+  await clock.advance(10)
+  expect(seen.status).toBe(undefined)
+  await clock.advance(20_000)
+  expect(seen.status).toBe('/usage shows no limits')
+  expect(seen.runs.length).toBe(2)
+  await clock.advance(MINUTE)
+  expect(seen.runs.length).toBe(2)
+})
+
+test('what /usage prints before its first line is quoted', async ($, on) => {
+  const { clock, seen } = engine(on, { usage: () => printed(`Warning: no answer from the server\n${OPENING}\n`) })
+  await start($)
+  await clock.advance(20_010)
+  expect(seen.status).toBe('/usage shows no limits: Warning: no answer from the server')
+})
+
+test('after a run that hangs, the next try waits 15 seconds from when it ended', async ($, on) => {
+  const { clock, seen } = engine(on, { usage: (n: number) => printed(n === 1 ? `${OPENING}\n` : USAGE), takes: (n: number) => (n === 1 ? 30_000 : 0) })
+  await start($)
+  await clock.advance(40_000)
+  expect(seen.runs.length).toBe(1)
+  await clock.advance(10_000)
+  expect(seen.runs.length).toBe(2)
+  expect(seen.said).toEqual([])
+})
+
+test('after a long break, an earlier outage leaves the quick retry and the silence as they were', async ($, on) => {
+  const old = { at: NOW - 10 * HOUR, week: { used: 29, endsAt: NOW + 108 * HOUR } }
+  const { clock, seen } = engine(on, {
+    stored: { shared: { nextAt: NOW - 9 * HOUR, reading: old, problem: '/usage shows no limits', failures: 2 } },
+    usage: (n: number) => printed(n === 1 ? `${OPENING}\n` : USAGE),
+  })
+  await start($)
+  await clock.advance(10)
+  expect(seen.runs.length).toBe(1)
+  expect(seen.status).toBe(undefined)
+  await clock.advance(20_000)
+  expect(seen.runs.length).toBe(2)
+  expect(textsOf(await drawn($))).toEqual(BARS)
+  expect(seen.said).toEqual([])
+})
+
+test('after a break, the runs that failed before it no longer count, even while the next one runs', () => {
+  const state = { nextAt: NOW - 9 * HOUR, problem: '/usage shows no limits', failures: 2 }
+  expect(afterBreak(state, NOW)).toEqual({ nextAt: NOW - 9 * HOUR })
+  expect(afterBreak(state, NOW - 9 * HOUR + MINUTE)).toBe(state)
+  // What another session reads once the run is claimed.
+  expect(isConfirmed({ ...afterBreak(state, NOW), nextAt: NOW + MINUTE }, NOW)).toBe(false)
+  expect(isConfirmed({ ...state, nextAt: NOW + MINUTE }, NOW)).toBe(true)
+})
+
+test('a run that spans a sleep is a first failure, not a second', async ($, on) => {
+  const { clock, seen } = engine(on, {
+    usage: (n: number) => printed(n <= 2 ? `${OPENING}\n` : USAGE),
+    takes: (n: number) => (n === 2 ? 3 * HOUR : 0),
+  })
+  await start($)
+  await clock.advance(10)
+  await clock.advance(20_000)
+  expect(seen.runs.length).toBe(2)
+  await clock.advance(3 * HOUR)
+  expect(seen.said).toEqual([])
+  await clock.advance(20_000)
+  // The window of the 5h bar ended during the sleep, so it shows 0%.
+  expect(seen.runs.length).toBe(3)
+  expect((await drawn($)).length).toBe(2)
+  expect(seen.said).toEqual([])
 })
 
 test('scrolled back, or in a small window, nothing floats', async ($, on) => {

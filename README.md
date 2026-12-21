@@ -42,7 +42,7 @@ To remove it:
 ## What it does on your machine
 
 - **Runs** `claude -p /usage` every two minutes while a session is open.
-- **Costs** nothing, because that calls no model.
+- **Costs** nothing, no model is called.
 - **Keeps** the last reading in Claude Code's own plugin store, so that your sessions share it.
 - **Sends** nothing itself. `/usage` asks Anthropic for your numbers, as it does when you type it.
 - **Reads** none of your files or conversations.

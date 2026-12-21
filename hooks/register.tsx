@@ -9,7 +9,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import { STALE, WIDTH, rows } from './bars'
 import { NOTIFY } from './notify'
-import { renew, shared } from './usage'
+import { isConfirmed, renew, shared } from './usage'
 
 const shown = atom({ plugin: 'usage-watch', key: 'rows' } as const, [])
 
@@ -31,22 +31,24 @@ let line: { text?: string; at: number } = { at: 0 }
 let reason: string | undefined
 let lastNote = 0
 
-/** Writes why there is no new reading under the prompt, or takes it away. */
+/** Writes why there is no new reading under the prompt, or takes it away. Claude Code puts the mod's name before it. */
 function say($: EngineInterface, text: string | undefined) {
   if (text !== reason) $.ui.status(text)
   reason = text
 }
 
 async function draw($: EngineInterface) {
-  const { reading, problem, notes = [] } = await shared($)
+  const state = await shared($)
+  const { reading, problem, notes = [] } = state
   const now = await $.clock.now()
   const lines = reading ? rows(reading, now) : []
   const before = await read($, shown)
   if (lines.join() !== before.join()) await update($, shown, () => lines)
 
-  // One run that fails is no news; it is once the reading gets old.
+  // One run that fails is no news, as the next try comes 15 seconds later. Two in a row are,
+  // once the reading is old.
   const isOld = !reading || now - reading.at >= STALE
-  say($, problem && isOld ? `usage-watch: ${problem}` : undefined)
+  say($, isOld && isConfirmed(state, now) ? problem : undefined)
 
   // Where nothing can float, both bars go on one line under the prompt. The first time
   // around, the terminal hasn't said yet.
@@ -73,7 +75,7 @@ async function tick($: EngineInterface) {
     await draw($)
     if (await renew($)) await draw($)
   } catch (error) {
-    say($, `usage-watch: ${String(error).slice(0, 80)}`)
+    say($, String(error).slice(0, 80))
   } finally {
     isBusy = false
   }

@@ -14,13 +14,21 @@ import { isConfirmed, renew, shared } from './usage'
 const shown = atom({ plugin: 'usage-watch', key: 'rows' } as const, [])
 
 const TICK = 5_000
-/** Columns left free at the right: Claude Code's own notices end there too. */
-const MARGIN = 2
+/**
+ * Columns left free at the right, after a row's blank: the text ends two columns in, where
+ * Claude Code's own notices end too.
+ */
+const MARGIN = 1
 /** How long the one-line version stays up unless it is sent again. */
 const LINE_STAYS = 60_000
 
-/** A plain blank lets the conversation behind it show through; a no-break space doesn't. */
-const solid = (line: string): string => ` ${line}`.replaceAll(' ', '\u00a0')
+/**
+ * A plain blank lets the conversation behind it show through; a no-break space doesn't. One
+ * more on each side keeps what is behind away from the text.
+ */
+const solid = (line: string): string => ` ${line} `.replaceAll(' ', '\u00a0')
+/** Columns a row takes on screen, with its blank on each side. */
+const DRAWN = WIDTH + 2
 
 /** Whether the terminal has given the bars room to float: in fullscreen, and wide enough. */
 let hasRoom = false
@@ -94,7 +102,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'BesidePrompt' }, async ($, e, next) => {
     const lines = await read($, shown)
     const { floatColumns, floatRows, view } = e.props
-    hasRoom = e.surface === 'terminal' && floatColumns > WIDTH + MARGIN && floatRows >= Math.max(2, lines.length)
+    hasRoom = e.surface === 'terminal' && floatColumns >= DRAWN + MARGIN && floatRows >= Math.max(2, lines.length)
     if (!hasRoom || view.isScrolledBack || lines.length === 0) return next(e)
 
     const { Box, Text } = $.ui.resolve(e)

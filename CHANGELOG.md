@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.3 - 2026-12-21
+
+- A blank after the percentage too, like the one before the name, so a shaded line of the conversation behind the bars no longer touches the numbers.
+
 ## 2.0.2 - 2026-12-21
 
 - A check of `/usage` that fails is tried again 15 seconds later, and the line under the prompt says why only if that fails too. Waking the laptop before the Wi-Fi is back no longer shows a warning.

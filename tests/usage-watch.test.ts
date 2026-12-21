@@ -63,7 +63,12 @@ async function drawn($: any, props = {}) {
     props: { maxColumns: 0, floatRows: 20, floatColumns: 110, isWorking: false, view: { isScrolledBack: false }, ...props },
   })
   const texts = await ui.findAll({ type: 'Text' })
-  const lines = texts.map((t: any) => ({ text: t.text.replaceAll('\u00a0', ' ').slice(1), isDim: t.props.dimColor === true, isSolid: !t.text.includes(' ') }))
+  const lines = texts.map((t: any) => ({
+    text: t.text.replaceAll('\u00a0', ' ').slice(1, -1),
+    isDim: t.props.dimColor === true,
+    isSolid: !t.text.includes(' '),
+    hasBlanks: t.text.startsWith('\u00a0') && t.text.endsWith('\u00a0'),
+  }))
   await ui.unmount()
   return lines
 }
@@ -124,7 +129,7 @@ test('both bars float over the prompt, grey, from one run of /usage every two mi
 
   const lines = await drawn($)
   expect(textsOf(lines)).toEqual(BARS)
-  expect(lines.every((l: any) => l.isDim && l.isSolid)).toBe(true)
+  expect(lines.every((l: any) => l.isDim && l.isSolid && l.hasBlanks)).toBe(true)
   await clock.advance(MINUTE)
   expect(seen.runs.length).toBe(1)
   await clock.advance(MINUTE + 15_000)
@@ -276,6 +281,9 @@ test('scrolled back, or in a small window, nothing floats', async ($, on) => {
   expect((await drawn($, { view: { isScrolledBack: true } })).length).toBe(0)
   expect((await drawn($, { floatColumns: 20 })).length).toBe(0)
   expect((await drawn($, { floatRows: 1 })).length).toBe(0)
+  // A row, its blank on each side, and the column left free at the right: as wide as before.
+  expect((await drawn($, { floatColumns: WIDTH + 2 })).length).toBe(0)
+  expect((await drawn($, { floatColumns: WIDTH + 3 })).length).toBe(2)
 })
 
 test('outside fullscreen both bars go on one line under the prompt', async ($, on) => {

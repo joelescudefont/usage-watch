@@ -53,6 +53,10 @@ If the reading gets more than five minutes old, its age shows over the bars, and
 
 There is code for a message at each step of use, with the pace, and for a desktop notification when a limit is less than half an hour away. It's switched off. To try it, set `NOTIFY` to `true` in `hooks/notify.ts` in a copy of your own.
 
+## Pairs well with
+
+[context-watch](https://github.com/joelescudefont/context-watch): your `/context` as one minimal bar under the prompt.
+
 ## License
 
 MIT

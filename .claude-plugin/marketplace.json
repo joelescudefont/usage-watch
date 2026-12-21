@@ -7,6 +7,11 @@
       "name": "usage-watch",
       "source": "./",
       "description": "Your Claude Code CLI /usage, always in view: two minimal bars above the prompt, for the 5-hour and weekly limits."
+    },
+    {
+      "name": "context-watch",
+      "source": { "source": "github", "repo": "joelescudefont/context-watch" },
+      "description": "Your Claude Code CLI /context, always in view: one minimal bar under the prompt, for how full the session's context is."
     }
   ]
 }

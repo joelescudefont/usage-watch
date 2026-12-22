@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.4 - 2026-12-22
+
+- A session that Claude Code doesn't let run `/usage`, such as a background session in a folder that isn't trusted, now leaves it to your other sessions. Before, it could stop the bars in all of them.
+- When none of your open sessions may run it, the line under the prompt says so.
+- The reason a check didn't run no longer starts with the mod's name.
+
 ## 2.0.3 - 2026-12-21
 
 - A blank after the percentage too, like the one before the name, so a shaded line of the conversation behind the bars no longer touches the numbers.

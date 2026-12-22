@@ -9,7 +9,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import { STALE, WIDTH, rows } from './bars'
 import { NOTIFY } from './notify'
-import { isConfirmed, renew, shared } from './usage'
+import { isConfirmed, refused, renew, shared } from './usage'
 
 const shown = atom({ plugin: 'usage-watch', key: 'rows' } as const, [])
 
@@ -54,9 +54,9 @@ async function draw($: EngineInterface) {
   if (lines.join() !== before.join()) await update($, shown, () => lines)
 
   // One run that fails is no news, as the next try comes 15 seconds later. Two in a row are,
-  // once the reading is old.
+  // once the reading is old. So is a session that may not run it, when no other takes over.
   const isOld = !reading || now - reading.at >= STALE
-  say($, isOld && isConfirmed(state, now) ? problem : undefined)
+  say($, isOld ? (refused(state) ?? (isConfirmed(state, now) ? problem : undefined)) : undefined)
 
   // Where nothing can float, both bars go on one line under the prompt. The first time
   // around, the terminal hasn't said yet.

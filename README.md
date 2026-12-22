@@ -49,6 +49,8 @@ To remove it:
 
 If the reading gets more than five minutes old, its age shows over the bars, and a line under the prompt says why. After an hour without a new one, the bars go and only that line stays.
 
+In a background session, Claude Code lets a mod run a program only once the folder is trusted. A session that can't run `/usage` leaves it to your other sessions. If none of them can, the line says so.
+
 ## Notifications
 
 There is code for a message at each step of use, with the pace, and for a desktop notification when a limit is less than half an hour away. It's switched off. To try it, set `NOTIFY` to `true` in `hooks/notify.ts` in a copy of your own.

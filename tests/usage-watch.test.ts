@@ -25,19 +25,29 @@ const BARS = ['5h   ████┃██░░░░  63%', 'week ███░�
 const OPENING = 'You are currently using your subscription to power your Claude Code usage'
 
 const printed = (stdout: string, stderr = '', exitCode = 0) => ({ stdout, stderr, exitCode })
+/** How Claude Code keeps a background session from running anything until its folder is trusted. */
+const REFUSED = { deny: 'refused until the folder is trusted' }
 
 /** Stands for Claude Code beneath the mod, and keeps what the mod asks of it. */
 function engine(on: On, { usage = () => printed(USAGE), stored = {}, takes = () => 0 }: any = {}) {
   const clock = mock.clock(on, { now: NOW })
-  mock.store(on, stored)
   const seen: any = { runs: [], status: undefined, said: [], line: undefined }
+  // What the sessions share, which a test can read, and change as another session would.
+  const store: any = { shared: stored.shared, version: 1 }
+  on('store.get', () => ({ value: store.shared, version: store.version }))
+  on('store.set', (_: any, e: any) => {
+    if (e.ifVersion !== undefined && e.ifVersion !== store.version) return { value: { isSet: false, version: store.version } }
+    store.shared = e.value
+    return { value: { isSet: true, version: ++store.version } }
+  })
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('process.run', async (_: any, e: any) => {
     seen.runs.push(e)
     const n = seen.runs.length
     // A run that takes a while lets the clock move on before it answers.
     if (takes(n) > 0) await clock.advance(takes(n))
-    return { value: usage(n) }
+    const answer = usage(n)
+    return answer.deny === undefined ? { value: answer } : answer
   })
   on('ui.status', (_: any, e: any) => {
     seen.status = e.text || undefined
@@ -49,7 +59,7 @@ function engine(on: On, { usage = () => printed(USAGE), stored = {}, takes = () 
     seen.lines = (seen.lines ?? 0) + 1
     return { value: undefined }
   })
-  return { clock, seen }
+  return { clock, seen, store }
 }
 
 const start = ($: any, isInteractive = true) => $.session.start({ cwd: '/', surface: 'terminal', isInteractive })
@@ -272,6 +282,130 @@ test('a run that spans a sleep is a first failure, not a second', async ($, on) 
   expect(seen.runs.length).toBe(3)
   expect((await drawn($)).length).toBe(2)
   expect(seen.said).toEqual([])
+})
+
+test("a session that isn't let run /usage hands the turn back as it was, and sits out", async ($, on) => {
+  const shared = { nextAt: NOW - 1000, reading: { at: NOW - 2 * MINUTE, week: { used: 29, endsAt: NOW + 108 * HOUR } }, problem: '/usage shows no limits', failures: 1 }
+  const { clock, seen, store } = engine(on, { stored: { shared }, usage: () => REFUSED })
+  await start($)
+  await clock.advance(10)
+  expect(seen.runs.length).toBe(1)
+  expect(store.shared).toEqual(shared)
+  await clock.advance(10_000)
+  expect(seen.runs.length).toBe(1)
+})
+
+test('when another session takes over from it, its reading is drawn and nothing is said', async ($, on) => {
+  const { clock, seen, store } = engine(on, { usage: () => REFUSED })
+  await start($)
+  await clock.advance(10)
+  const reading = { at: NOW + 3000, fiveHour: { used: 63, endsAt: NOW + 3 * HOUR }, week: { used: 29, endsAt: NOW + 108 * HOUR } }
+  Object.assign(store, { shared: { nextAt: NOW + 2 * MINUTE, reading }, version: store.version + 1 })
+  await clock.advance(MINUTE)
+  expect(textsOf(await drawn($))).toEqual(BARS)
+  expect(seen.runs.length).toBe(1)
+
+  // With the other one gone, its count starts over: a first time, and a second 15 seconds later.
+  await clock.advance(MINUTE + 25_000)
+  expect(seen.runs.length).toBe(3)
+  expect(seen.said).toEqual([])
+})
+
+test('a run of another session that failed starts the count over too', async ($, on) => {
+  const { clock, seen, store } = engine(on, { usage: () => REFUSED })
+  await start($)
+  await clock.advance(10)
+  Object.assign(store, { shared: { nextAt: NOW + MINUTE, problem: 'Please run /login', failures: 1 }, version: store.version + 1 })
+  await clock.advance(MINUTE + 5000)
+  expect(seen.runs.length).toBe(2)
+  expect(seen.status).toBe(undefined)
+  await clock.advance(20_000)
+  expect(seen.runs.length).toBe(3)
+  expect(seen.status).toBe("/usage can't run: this folder isn't trusted")
+})
+
+test('that no session may run /usage is said rather than what an earlier run gave', async ($, on) => {
+  const shared = { nextAt: NOW, problem: '/usage shows no limits: Please run /login', failures: 2 }
+  const { clock, seen } = engine(on, { stored: { shared }, usage: () => REFUSED })
+  await start($)
+  await clock.advance(10)
+  expect(seen.status).toBe('/usage shows no limits: Please run /login')
+  await clock.advance(20_000)
+  expect(seen.status).toBe("/usage can't run: this folder isn't trusted")
+})
+
+test('a refusal that comes late is still one, and the others get their 15 seconds from then', async ($, on) => {
+  const { clock, seen, store } = engine(on, { usage: () => REFUSED, takes: (n: number) => (n === 1 ? 40_000 : 0) })
+  await start($)
+  await clock.advance(40_010)
+  expect(store.shared.failures).toBe(undefined)
+  await clock.advance(10_000)
+  expect(seen.runs.length).toBe(1)
+  await clock.advance(10_000)
+  expect(seen.runs.length).toBe(2)
+})
+
+test('the turn is handed back even if its version has changed with no write', async ($, on) => {
+  const { clock, store } = engine(on, {
+    stored: { shared: { nextAt: NOW - 1000 } },
+    usage: () => {
+      store.version += 1
+      return REFUSED
+    },
+  })
+  await start($)
+  await clock.advance(10)
+  expect(store.shared).toEqual({ nextAt: NOW - 1000 })
+})
+
+test('a turn that another session has taken meanwhile is not handed back', async ($, on) => {
+  const taken = { nextAt: NOW + 3 * MINUTE, reading: { at: NOW + MINUTE, week: { used: 29, endsAt: NOW + 108 * HOUR } } }
+  const { clock, store } = engine(on, {
+    usage: () => {
+      Object.assign(store, { shared: taken, version: store.version + 1 })
+      return REFUSED
+    },
+  })
+  await start($)
+  await clock.advance(10)
+  expect(store.shared).toEqual(taken)
+})
+
+test('when no session may run /usage, the line under the prompt says so until one may', async ($, on) => {
+  const { clock, seen } = engine(on, { usage: (n: number) => (n <= 3 ? REFUSED : printed(USAGE)) })
+  await start($)
+  await clock.advance(10)
+  expect(seen.runs.length).toBe(1)
+  expect(seen.status).toBe(undefined)
+  await clock.advance(20_000)
+  expect(seen.runs.length).toBe(2)
+  expect(seen.status).toBe("/usage can't run: this folder isn't trusted")
+
+  await clock.advance(2 * MINUTE)
+  expect(seen.runs.length).toBe(3)
+  expect(seen.said.length).toBe(1)
+  await clock.advance(2 * MINUTE + 10_000)
+  expect(seen.runs.length).toBe(4)
+  expect(seen.status).toBe(undefined)
+  expect(textsOf(await drawn($))).toEqual(BARS)
+})
+
+test('a run that takes too long is a failure for all the sessions', async ($, on) => {
+  // 29 seconds and not 30, as when the clock is set back while it runs.
+  const { clock, seen, store } = engine(on, { usage: () => ({ deny: 'still running after 30 seconds' }), takes: () => 29_000 })
+  await start($)
+  await clock.advance(29_010)
+  expect(seen.runs.length).toBe(1)
+  expect(store.shared.failures).toBe(1)
+})
+
+test('any other reason it never started is given without the name of the mod', async ($, on) => {
+  const { clock, seen } = engine(on, { usage: () => ({ deny: 'no such program' }) })
+  await start($)
+  await clock.advance(20_010)
+  expect(seen.status).toStartWith("/usage didn't run: ")
+  expect(seen.status).toContain('no such program')
+  expect(seen.status).not.toContain('usage-watch')
 })
 
 test('scrolled back, or in a small window, nothing floats', async ($, on) => {

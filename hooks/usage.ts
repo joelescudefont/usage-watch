@@ -17,6 +17,8 @@ const KEY = 'shared'
 const EVERY = 2 * MINUTE
 /** How long a session that is running it keeps the others from doing the same. */
 const RUNNING = MINUTE
+/** A session that isn't let run it is told at once: a run that fails later than this did start. */
+const AT_ONCE = 5_000
 /** After a run that fails, one more try this soon: a laptop that has just woken up may not be online yet. */
 const RETRY = 15_000
 /** How /usage starts on a subscription, before its limits. */
@@ -61,10 +63,17 @@ export function readUsage(text: string, now: number): { fiveHour?: Limit; week?:
   return { ...(fiveHour ? { fiveHour } : {}), ...(week ? { week } : {}) }
 }
 
+/** What went wrong with a run, without the mod's name, which the line under the prompt has already. */
+const reasonOf = (error: unknown): string => String(error).replace(/^\w*Error: (usage-watch: )?/, '').slice(0, 60)
+
 /** The lines with something in them. */
 const filled = (text: string): string[] => text.split('\n').map(line => line.trim()).filter(line => line !== '')
 
-async function ask($: EngineInterface, now: number): Promise<{ fiveHour?: Limit; week?: Limit; problem?: string }> {
+/** What a run gave: the limits, why there are none, or why this session wasn't let run it. */
+type Answer = { fiveHour?: Limit; week?: Limit; problem?: string; refusal?: string }
+
+async function ask($: EngineInterface, now: number): Promise<Answer> {
+  const started = await $.clock.now()
   try {
     const run = await $.process.run(['/bin/sh', '-c', USAGE], { timeoutMs: 30_000 })
     const limits = readUsage(run.stdout, now)
@@ -79,9 +88,28 @@ async function ask($: EngineInterface, now: number): Promise<{ fiveHour?: Limit;
     if (said !== undefined) return { problem: `/usage shows no limits: ${said.slice(0, 60)}` }
     return { problem: opening === -1 ? '/usage shows no limits: it printed nothing' : '/usage shows no limits' }
   } catch (error) {
-    return { problem: `/usage didn't run: ${String(error).slice(0, 60)}` }
+    // A background session may start nothing until its folder is trusted.
+    if (/trusted/.test(String(error))) return { refusal: "/usage can't run: this folder isn't trusted" }
+
+    // Any other run that fails at once never started either: that is about this session, and not
+    // about /usage. One that fails later took too long.
+    const problem = `/usage didn't run: ${reasonOf(error)}`
+    return (await $.clock.now()) - started < AT_ONCE ? { refusal: problem } : { problem }
   }
 }
+
+/**
+ * When this session last wasn't let run /usage, how many times in a row that makes, and why.
+ * `nextAt` is the turn it handed back: once that has moved, another session has run it.
+ */
+let lastRefusal: { at: number; nextAt: number; times: number; why: string } | undefined
+
+/**
+ * Why this session may not run /usage, once that happened twice in a row: the others had 15
+ * seconds to take over after the first time, so none of them can either.
+ */
+export const refused = (state: Shared): string | undefined =>
+  lastRefusal && lastRefusal.times >= 2 && lastRefusal.nextAt === state.nextAt ? lastRefusal.why : undefined
 
 /**
  * Whether nobody ran /usage for over two minutes past when the next run was due, as when the
@@ -118,13 +146,29 @@ export async function renew($: EngineInterface): Promise<boolean> {
   const now = await $.clock.now()
   if (now < stored.nextAt) return false
 
+  // A session that wasn't let run it sits out, so that another takes the turn. Once one has, or
+  // after a break, the count starts over.
+  if (lastRefusal && (lastRefusal.nextAt !== stored.nextAt || now - lastRefusal.at > 2 * EVERY)) lastRefusal = undefined
+  if (lastRefusal && now - lastRefusal.at < (lastRefusal.times === 1 ? RETRY : EVERY)) return false
+
   const before = afterBreak(stored, now)
 
   // When two sessions get here at once, the version lets only one of them write, and run it.
-  const claim = await $.store.set(KEY, { ...before, nextAt: now + RUNNING }, { ifVersion: held.version })
+  const claimed = now + RUNNING
+  const claim = await $.store.set(KEY, { ...before, nextAt: claimed }, { ifVersion: held.version })
   if (!claim.isSet) return false
 
-  const { problem, ...limits } = await ask($, now)
+  const { problem, refusal, ...limits } = await ask($, now)
+  if (refusal !== undefined) {
+    // What stops this session needn't stop the others: it hands the turn back as it was, unless
+    // another has taken it meanwhile.
+    const { nextAt } = stored
+    lastRefusal = { at: await $.clock.now(), nextAt, times: (lastRefusal?.times ?? 0) + 1, why: refusal }
+    if ((await shared($)).nextAt === claimed) await $.store.set(KEY, { ...before, nextAt })
+    return true
+  }
+  lastRefusal = undefined
+
   if (problem !== undefined) {
     // A run that took over two minutes spanned a break itself: its failure starts the count over.
     const ended = await $.clock.now()
